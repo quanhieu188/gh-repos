@@ -4,9 +4,6 @@ Công cụ Python đồng bộ danh sách và trạng thái các GitHub reposito
 
 ## Cấu trúc dự án
 - `src/gh_repos/`: Mã nguồn chính.
-- `config/`: File cấu hình.
-- `tests/`: Kiểm thử.
-- `docs/`: Tài liệu.
 
 ## Tiến độ
 - [x] Khởi tạo repo, dựng khung dự án và README nháp.
