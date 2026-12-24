@@ -1,13 +1,13 @@
 import csv
 import pytest
+from gh_repos.export import save_csv, export_repos, validate_output_path
+from gh_repos.models import Repo
 
-from gh_repos.__main__ import export_repos, main
-from gh_repos.export import save_csv
 
 def test_save_csv_row_count(tmp_path):
     sample_repos = [
-        {"name": "repo-1", "description": "Mô tả 1", "language": "Python", "stargazers_count": 10},
-        {"name": "repo-2", "description": "Mô tả 2", "language": "Rust", "stargazers_count": 20},
+        Repo(name="repo-1", description= "Mô tả 1", language= "Python", stargazers_count= 10),
+        Repo(name= "repo-2", description= "Mô tả 2", language= "Rust", stargazers_count= 20),
     ]
     csv_file = tmp_path / "output.csv"
 
@@ -23,4 +23,4 @@ def test_invalid_file_extension(tmp_path):
     invalid_file = tmp_path / "output.txt"
 
     with pytest.raises(ValueError, match="Định dạng file không hỗ trợ"):
-        export_repos([], invalid_file)
+        validate_output_path(invalid_file)
