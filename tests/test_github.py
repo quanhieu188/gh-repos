@@ -1,14 +1,9 @@
 import httpx
 import pytest
+import respx
 
 from gh_repos.github import GitHubError, _parse_repo, fetch_repos
 from gh_repos.models import Repo
-
-
-def _make_mock_client(handler) -> httpx.Client:
-    """Helper tạo httpx.Client sử dụng MockTransport."""
-    transport = httpx.MockTransport(handler)
-    return httpx.Client(transport=transport)
 
 
 def test_parse_repo_handles_null_fields():
@@ -33,26 +28,31 @@ def test_parse_repo_handles_null_fields():
     )
 
 
-def test_fetch_repos_success_with_null_description():
+@pytest.mark.asyncio
+@respx.mock
+async def test_fetch_repos_success_with_null_description():
     """Test 1: Phản hồi 200 giả với một item có description: null -> trả về đúng Repo."""
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/users/octocat/repos"
-        assert request.url.params["per_page"] == "100"
+    route = respx.get(
+        url__regex =r".*/users/octocat/repos",
+        params={"per_page": "100"},
+    ).mock(
+        return_value=httpx.Response(
+            status_code=200,
+            json= [
+                {
+                    "name": "hello-world",
+                    "description": None,
+                    "language": "Python",
+                    "stargazers_count": 15,
+                    "html_url": "https://github.com",
+                }
+            ],
+        )
+    )
 
-        payload = [
-            {
-                "name": "hello-world",
-                "description": None,
-                "language": "Python",
-                "stargazers_count": 15,
-                "html_url": "https://github.com",
-            }
-        ]
-        return httpx.Response(status_code=200, json=payload)
+    repos = await fetch_repos("octocat")
 
-    with _make_mock_client(handler) as client:
-        repos = fetch_repos("octocat", client=client)
-
+    assert route.called
     assert len(repos) == 1
     assert repos[0] == Repo(
         name="hello-world",
@@ -62,76 +62,109 @@ def test_fetch_repos_success_with_null_description():
     )
 
 
-def test_fetch_repos_404_not_found():
-    """Test 2: Phản hồi 404 -> ném GitHubError báo user không tồn tại."""
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(status_code=404, json={"message": "Not Found"})
-
-    with _make_mock_client(handler) as client:
-        with pytest.raises(GitHubError, match="không tồn tại"):
-            fetch_repos("ghost-user-999", client=client)
-
-
-def test_fetch_repos_403_rate_limit_header():
-    """Test 3a: Phản hồi 403 kèm header x-ratelimit-remaining: 0 -> báo lỗi rate limit."""
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            status_code=403,
-            headers={"x-ratelimit-remaining": "0"},
-            json={"message": "API rate limit exceeded"},
+@pytest.mark.asyncio
+@respx.mock
+async def test_fetch_repos_404_not_found():
+    """Test 2: Phản hồi 404 -> ném GitHubError báo user does not exist."""
+    respx.get(url__regex=r".*/users/ghost-user-999/repos").mock(
+        return_value=httpx.Response(
+            status_code=404,
+            json={"message": "Not Found"}
         )
+    )
 
-    with _make_mock_client(handler) as client:
-        with pytest.raises(GitHubError, match="(?i)rate limit|giới hạn"):
-            fetch_repos("octocat", client=client)
+    with pytest.raises(GitHubError, match="does not exist"):
+        await fetch_repos("ghost-user-999")
 
 
-def test_fetch_repos_429_rate_limit():
-    """Test 3b: Phản hồi 429 -> báo lỗi rate limit."""
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            status_code=429,
-            headers={"retry-after": "60"},
-            json={"message": "You have exceeded a secondary rate limit"},
+@pytest.mark.asyncio
+@respx.mock
+@pytest.mark.parametrize(
+    "status_code, headers, message",
+    [
+        (403, {"x-ratelimit-remaining": "0"}, "Forbidden"),
+        (
+            429,
+            {"retry-after": "60"},
+            "Too Many Requests",
+        ),
+    ],
+)
+async def test_fetch_repos_rate_limit(status_code, headers, message):
+    """Test 3: Phản hồi 403 (hết quota) và 429 -> báo lỗi rate limit."""
+    respx.get(url__regex=r".*/users/octocat/repos").mock(
+        return_value=httpx.Response(
+            status_code=status_code,
+            headers=headers,
+            json={"message": message},
         )
+    )
 
-    with _make_mock_client(handler) as client:
-        with pytest.raises(GitHubError, match="(?i)rate limit|giới hạn"):
-            fetch_repos("octocat", client=client)
+    with pytest.raises(GitHubError, match="rate limit exceeded"):
+        await fetch_repos("octocat")
 
 
-def test_fetch_repos_403_forbidden_not_rate_limit():
+@pytest.mark.asyncio
+@respx.mock
+async def test_fetch_repos_403_forbidden_not_rate_limit():
     """Test bổ sung: Phản hồi 403 nhưng KHÔNG phải rate limit -> báo lỗi quyền truy cập."""
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
+    respx.get(url__regex=r".*/users/octocat/repos").mock(
+        return_value=httpx.Response(
             status_code=403,
             headers={"x-ratelimit-remaining": "4999"},
-            json={"message": "Resource not accessible by integration"},
+            json={"message": "Resource not accessible by integration"}
         )
+    )
+    
+    with pytest.raises(GitHubError, match="Access denied"):
+        await fetch_repos("octocat")
 
-    with _make_mock_client(handler) as client:
-        with pytest.raises(GitHubError, match="Không có quyền truy cập"):
-            fetch_repos("octocat", client=client)
 
+@pytest.mark.asyncio
+@respx.mock
+async def test_fetch_repos_pagination():
+    """Verify pagination follows GitHub Link header across multiple pages."""
+    next_page_url = "https://api.github.com/users/octocat/repos?per_page=100&page=2"
 
-def test_fetch_repos_pagination():
-    """Test bổ sung: Kiểm tra tự động đi theo header Link khi có nhiều trang."""
-    def handler(request: httpx.Request) -> httpx.Response:
-        page = request.url.params.get("page", "1")
-        if page == "1":
-            return httpx.Response(
-                status_code=200,
-                headers={
-                    "Link": '<https://github.com>; rel="next"'
-                },
-                json=[{"name": "repo-1", "description": "First", "language": "Go", "stargazers_count": 1}],
-            )
-        return httpx.Response(
+    # Declare page 2 route first because respx matches routes in declaration order,
+    # and page 1's pattern (params={"per_page": "100"}) is a subset of page 2's params.
+    route_page_2 = respx.get(
+        url__regex=r".*/users/octocat/repos",
+        params={"per_page": "100", "page": "2"},
+    ).mock(
+        return_value=httpx.Response(
             status_code=200,
-            json=[{"name": "repo-2", "description": None, "language": "Rust", "stargazers_count": 2}],
+            json=[
+                {
+                    "name": "repo-2",
+                    "description": None,
+                    "language": "Rust",
+                    "stargazers_count": 2,
+                }
+            ],
         )
+    )
 
-    with _make_mock_client(handler) as client:
-        repos = fetch_repos("octocat", client=client)
+    route_page_1 = respx.get(
+        url__regex=r".*/users/octocat/repos",
+        params={"per_page": "100"},
+    ).mock(
+        return_value=httpx.Response(
+            status_code=200,
+            headers={"Link": f'<{next_page_url}>; rel="next"'},
+            json=[
+                {
+                    "name": "repo-1",
+                    "description": "First",
+                    "language": "Go",
+                    "stargazers_count": 1,
+                }
+            ],
+        )
+    )
+
+    repos = await fetch_repos("octocat")
 
     assert [r.name for r in repos] == ["repo-1", "repo-2"]
+    assert route_page_1.call_count == 1
+    assert route_page_2.call_count == 1

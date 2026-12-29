@@ -22,5 +22,5 @@ def test_save_csv_row_count(tmp_path):
 def test_invalid_file_extension(tmp_path):
     invalid_file = tmp_path / "output.txt"
 
-    with pytest.raises(ValueError, match="Định dạng file không hỗ trợ"):
+    with pytest.raises(ValueError, match="Only .csv or .json is supported"):
         validate_output_path(invalid_file)
