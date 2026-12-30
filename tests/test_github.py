@@ -10,6 +10,7 @@ def test_parse_repo_handles_null_fields():
     """Kiểm tra hàm _parse_repo tách riêng hoạt động đúng khi description/language là null."""
     raw_item = {
         "id": 123456,
+        "owner": {"login": "octocat", "id": 583231, "type": "User"},
         "name": "empty-repo",
         "full_name": "octocat/empty-repo",
         "description": None,
@@ -21,6 +22,7 @@ def test_parse_repo_handles_null_fields():
     repo = _parse_repo(raw_item)
 
     assert repo == Repo(
+        owner= "octocat",
         name="empty-repo",
         description=None,
         language=None,
@@ -40,6 +42,7 @@ async def test_fetch_repos_success_with_null_description():
             status_code=200,
             json= [
                 {
+                    "owner": {"login": "octocat", "id": 583231, "type": "User"},
                     "name": "hello-world",
                     "description": None,
                     "language": "Python",
@@ -55,6 +58,7 @@ async def test_fetch_repos_success_with_null_description():
     assert route.called
     assert len(repos) == 1
     assert repos[0] == Repo(
+        owner= "octocat",
         name="hello-world",
         description=None,
         language="Python",
@@ -136,6 +140,7 @@ async def test_fetch_repos_pagination():
             status_code=200,
             json=[
                 {
+                    "owner": {"login": "octocat", "id": 583231, "type": "User"},
                     "name": "repo-2",
                     "description": None,
                     "language": "Rust",
@@ -154,6 +159,7 @@ async def test_fetch_repos_pagination():
             headers={"Link": f'<{next_page_url}>; rel="next"'},
             json=[
                 {
+                    "owner": {"login": "octocat", "id": 583231, "type": "User"},
                     "name": "repo-1",
                     "description": "First",
                     "language": "Go",

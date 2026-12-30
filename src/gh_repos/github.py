@@ -13,6 +13,7 @@ class GitHubError(Exception):
 
 def _parse_repo(item: dict) -> Repo:
     return Repo(
+        owner=item["owner"]["login"],
         name=item["name"],
         description=item.get("description"),
         language=item.get("language"),
